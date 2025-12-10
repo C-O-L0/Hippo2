@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hippo2 // Immersive</title>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.6.1/socket.io.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/face_detection.js"></script>
+
+    <style>
+      /* --- RESET & LAYOUT --- */
+      body {
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        background: #000;
+        font-family: "Inter", "Segoe UI", sans-serif;
+        width: 100vw;
+        height: 100vh;
+      }
+
+      video {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        transform: scaleX(-1);
+      }
+
+      canvas {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        transform: scaleX(-1);
+        pointer-events: none;
+      }
+
+      /* --- UI LAYER --- */
+
+      #status-dot {
+        position: absolute;
+        top: 20px;
+        right: 20px;
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background-color: #333;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.5);
+        transition: background-color 0.3s ease;
+        z-index: 10;
+      }
+
+      /* 1. MEMORY PILL (Passive Logs - Top Center) */
+      #memory-pill {
+        position: absolute;
+        top: 30px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(0, 0, 0, 0.4);
+        backdrop-filter: blur(10px);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        color: rgba(255, 255, 255, 0.9);
+        padding: 10px 25px;
+        border-radius: 50px;
+        font-size: 14px;
+        font-weight: 500;
+        opacity: 0;
+        transition: opacity 0.5s ease;
+        z-index: 10;
+        pointer-events: none;
+      }
+
+      /* 2. RESPONSE CARD (Active Answers - Center Right) */
+      #response-card {
+        position: absolute;
+        top: 50%;
+        right: 20px;
+        transform: translateY(-50%);
+        width: 300px;
+        background: rgba(0, 40, 0, 0.85); /* Dark Green Tint */
+        backdrop-filter: blur(15px);
+        border: 1px solid #00ff41;
+        box-shadow: 0 0 30px rgba(0, 255, 65, 0.2);
+        padding: 20px;
+        border-radius: 15px;
+        color: #fff;
+        opacity: 0;
+        transition: all 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        transform: translateY(-50%) translateX(50px);
+        z-index: 20;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      #response-card.visible {
+        opacity: 1;
+        transform: translateY(-50%) translateX(0);
+      }
+
+      /* 3. ROUTINE CARD (Schedule - Center Left) <--- NEW */
+      #routine-card {
+        position: absolute;
+        top: 50%;
+        left: 20px;
+        transform: translateY(-50%);
+        width: 280px;
+        background: rgba(
+          0,
+          20,
+          40,
+          0.85
+        ); /* Dark Blue Tint for differentiation */
+        backdrop-filter: blur(15px);
+        border: 1px solid #00e5ff; /* Cyan Border */
+        box-shadow: 0 0 30px rgba(0, 229, 255, 0.2);
+        padding: 20px;
+        border-radius: 15px;
+        color: #fff;
+        opacity: 0;
+        transition: all 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        transform: translateY(-50%) translateX(-50px);
+        z-index: 20;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      #routine-card.visible {
+        opacity: 1;
+        transform: translateY(-50%) translateX(0);
+      }
+
+      .card-title {
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 1px;
+        font-weight: bold;
+      }
+      .text-green {
+        color: #00ff41;
+      }
+      .text-cyan {
+        color: #00e5ff;
+      }
+
+      .card-body {
+        font-size: 15px;
+        line-height: 1.5;
+        font-weight: 400;
+        white-space: pre-wrap; /* Keeps line breaks from schedule */
+      }
+
+      /* Subtitles & Mic */
+      #subtitles {
+        position: absolute;
+        bottom: 100px;
+        left: 0;
+        width: 100%;
+        text-align: center;
+        pointer-events: none;
+        z-index: 10;
+      }
+
+      .sub-text {
+        background: rgba(0, 0, 0, 0.6);
+        backdrop-filter: blur(5px);
+        color: #fff;
+        padding: 8px 16px;
+        border-radius: 12px;
+        font-size: 16px;
+        display: inline-block;
+      }
+
+      #mic-container {
+        position: absolute;
+        bottom: 30px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 20;
+      }
+
+      #mic-btn {
+        width: 60px;
+        height: 60px;
+        border-radius: 50%;
+        border: 2px solid rgba(255, 255, 255, 0.5);
+        background: rgba(0, 0, 0, 0.5);
+        color: white;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: all 0.3s ease;
+        backdrop-filter: blur(5px);
+      }
+      #mic-btn:hover {
+        background: rgba(255, 255, 255, 0.1);
+        transform: scale(1.05);
+      }
+      #mic-btn.active {
+        border-color: #00ff41;
+        background: rgba(0, 255, 65, 0.1);
+        color: #00ff41;
+        animation: pulse-green 1.5s infinite;
+      }
+      .icon {
+        width: 24px;
+        height: 24px;
+        fill: currentColor;
+      }
+
+      /* Danger Overlay */
+      #danger-vignette {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        z-index: 30;
+        background: radial-gradient(
+          circle,
+          transparent 50%,
+          rgba(255, 0, 0, 0.8) 100%
+        );
+        display: none;
+        opacity: 0;
+        transition: opacity 0.5s ease;
+        align-items: center;
+        justify-content: center;
+      }
+      #danger-message {
+        font-size: 32px;
+        font-weight: 800;
+        color: #ff3333;
+        text-shadow: 0 0 20px rgba(0, 0, 0, 0.8);
+        background: rgba(0, 0, 0, 0.8);
+        padding: 20px 40px;
+        border-radius: 20px;
+        border: 1px solid #ff3333;
+      }
+
+      @keyframes pulse-green {
+        0% {
+          box-shadow: 0 0 0 0 rgba(0, 255, 65, 0.4);
+        }
+        70% {
+          box-shadow: 0 0 0 15px rgba(0, 255, 65, 0);
+        }
+        100% {
+          box-shadow: 0 0 0 0 rgba(0, 255, 65, 0);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <video id="videoElement" autoplay playsinline muted></video>
+    <canvas id="canvasElement"></canvas>
+
+    <div id="status-dot" title="Disconnected"></div>
+
+    <div id="memory-pill">System Online</div>
+
+    <div id="response-card">
+      <div class="card-title text-green">Recall Assistant</div>
+      <div class="card-body" id="response-text">Waiting for query...</div>
+    </div>
+
+    <div id="routine-card">
+      <div class="card-title text-cyan">Daily Routine</div>
+      <div class="card-body" id="routine-text">No active schedule.</div>
+    </div>
+
+    <div id="subtitles">
+      <span id="subtitleText" class="sub-text" style="display: none"></span>
+    </div>
+
+    <div id="mic-container">
+      <button id="mic-btn" onclick="toggleMic()">
+        <svg class="icon" viewBox="0 0 24 24">
+          <path
+            d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"
+          />
+          <path
+            d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"
+          />
+        </svg>
+      </button>
+    </div>
+
+    <div id="danger-vignette">
+      <div id="danger-message">⚠️ DANGER ALERT</div>
+    </div>
+
+    <script>
+      const socket = io();
+      const video = document.getElementById("videoElement");
+      const canvas = document.getElementById("canvasElement");
+      const ctx = canvas.getContext("2d");
+      const memoryPill = document.getElementById("memory-pill");
+
+      const responseCard = document.getElementById("response-card");
+      const responseText = document.getElementById("response-text");
+
+      const routineCard = document.getElementById("routine-card"); // <--- NEW
+      const routineText = document.getElementById("routine-text"); // <--- NEW
+
+      const statusDot = document.getElementById("status-dot");
+      const subText = document.getElementById("subtitleText");
+      const micBtn = document.getElementById("micBtn");
+      const dangerVignette = document.getElementById("danger-vignette");
+      const dangerMessage = document.getElementById("danger-message");
+
+      let currentVisibleFace = "Me";
+      let recognition;
+      let isListening = false;
+      let knownIdentity = "Unknown";
+      let lastFaceCenter = { x: 0, y: 0 };
+      let lastServerRequest = 0;
+      let isWaitingForServer = false;
+
+      const MOVEMENT_THRESHOLD = 50;
+      const REVERIFY_INTERVAL = 5000;
+
+      socket.on("connect", () => {
+        statusDot.style.backgroundColor = "#00ff41";
+      });
+      socket.on("disconnect", () => {
+        statusDot.style.backgroundColor = "#ff3333";
+      });
+
+      socket.on("face_result", (data) => {
+        isWaitingForServer = false;
+        if (data.faces.length > 0) knownIdentity = data.faces[0].name;
+        else knownIdentity = "Unknown";
+      });
+
+      const faceDetection = new FaceDetection({
+        locateFile: (file) =>
+          `https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/${file}`,
+      });
+      faceDetection.setOptions({ model: "short", minDetectionConfidence: 0.5 });
+      faceDetection.onResults(onResults);
+
+      navigator.mediaDevices
+        .getUserMedia({ video: { width: 640, height: 480 } })
+        .then((stream) => {
+          video.srcObject = stream;
+          video.onloadedmetadata = () => {
+            video.play();
+            requestAnimationFrame(predictLoop);
+          };
+        });
+
+      async function predictLoop() {
+        if (video.readyState === 4) await faceDetection.send({ image: video });
+        requestAnimationFrame(predictLoop);
+      }
+
+      function onResults(results) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        canvas.width = video.clientWidth;
+        canvas.height = video.clientHeight;
+        if (results.detections && results.detections.length > 0) {
+          const detection = results.detections[0];
+          const box = detection.boundingBox;
+          const x = box.xCenter * canvas.width - (box.width * canvas.width) / 2;
+          const y =
+            box.yCenter * canvas.height - (box.height * canvas.height) / 2;
+          const w = box.width * canvas.width;
+          const h = box.height * canvas.height;
+          const currentCenter = { x: x + w / 2, y: y + h / 2 };
+
+          const dist = Math.hypot(
+            currentCenter.x - lastFaceCenter.x,
+            currentCenter.y - lastFaceCenter.y
+          );
+          const timeSince = Date.now() - lastServerRequest;
+          let shouldVerify = false;
+
+          if (dist > MOVEMENT_THRESHOLD) shouldVerify = true;
+          if (timeSince > REVERIFY_INTERVAL) shouldVerify = true;
+          if (knownIdentity === "Unknown" && !isWaitingForServer)
+            shouldVerify = true;
+
+          if (shouldVerify && !isWaitingForServer) {
+            sendFrameToServer("face");
+            lastFaceCenter = currentCenter;
+            lastServerRequest = Date.now();
+            isWaitingForServer = true;
+          }
+          drawFaceBox(x, y, w, h, knownIdentity);
+        } else {
+          currentVisibleFace = "Me";
+        }
+      }
+
+      setInterval(() => {
+        if (video.readyState === 4) sendFrameToServer("action");
+      }, 3000);
+
+      function sendFrameToServer(type) {
+        const offscreen = document.createElement("canvas");
+        offscreen.width = 320;
+        offscreen.height = 240;
+        offscreen.getContext("2d").drawImage(video, 0, 0, 320, 240);
+        socket.emit("process_frame", {
+          image: offscreen.toDataURL("image/jpeg", 0.6),
+          type: type,
+        });
+      }
+
+      function drawFaceBox(x, y, w, h, name) {
+        ctx.save();
+        ctx.strokeStyle =
+          name === "Unknown"
+            ? "rgba(255, 255, 255, 0.5)"
+            : "rgba(0, 255, 65, 0.8)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, 10);
+        ctx.stroke();
+
+        if (name !== "Unknown") {
+          currentVisibleFace = name;
+          ctx.scale(-1, 1);
+          const mirroredX = -x - w;
+          ctx.font = "500 14px Inter";
+          const textWidth = ctx.measureText(name).width;
+          const pad = 10;
+          ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
+          ctx.beginPath();
+          ctx.roundRect(
+            mirroredX + w / 2 - textWidth / 2 - pad,
+            y - 30,
+            textWidth + pad * 2,
+            24,
+            12
+          );
+          ctx.fill();
+          ctx.fillStyle = "#fff";
+          ctx.fillText(name, mirroredX + w / 2 - textWidth / 2, y - 13);
+        }
+        ctx.restore();
+      }
+
+      // --- UPDATED MEMORY LOGIC WITH ROUTINE CARD ---
+      socket.on("memory_update", (data) => {
+        // 1. IS IT A ROUTINE/SCHEDULE?
+        if (data.text.startsWith("ROUTINE:")) {
+          let cleanText = data.text.replace("ROUTINE:", "").trim();
+          routineText.innerText = cleanText;
+
+          routineCard.classList.add("visible");
+
+          // Keep routine up longer (e.g. 15 secs) so user can read it
+          if (window.routineTimer) clearTimeout(window.routineTimer);
+          window.routineTimer = setTimeout(() => {
+            routineCard.classList.remove("visible");
+          }, 15000);
+        }
+
+        // 2. IS IT AN ANSWER?
+        else if (data.text.startsWith("HIPPO:")) {
+          let cleanText = data.text.replace("HIPPO:", "").trim();
+          responseText.innerText = cleanText;
+
+          responseCard.classList.add("visible");
+          if (window.respTimer) clearTimeout(window.respTimer);
+          window.respTimer = setTimeout(() => {
+            responseCard.classList.remove("visible");
+          }, 10000);
+        } else {
+          // 3. LOG (Top Pill)
+          memoryPill.innerText = "🧠 " + data.text;
+          memoryPill.style.opacity = "1";
+          if (window.memTimer) clearTimeout(window.memTimer);
+          window.memTimer = setTimeout(() => {
+            memoryPill.style.opacity = "0";
+          }, 4000);
+        }
+      });
+
+      socket.on("danger_alert", (data) => {
+        dangerMessage.innerText = data.message;
+        dangerVignette.style.display = "flex";
+        setTimeout(() => {
+          dangerVignette.style.opacity = "1";
+        }, 10);
+        setTimeout(() => {
+          dangerVignette.style.opacity = "0";
+          setTimeout(() => {
+            dangerVignette.style.display = "none";
+          }, 500);
+        }, 5000);
+      });
+
+      if ("webkitSpeechRecognition" in window) {
+        recognition = new webkitSpeechRecognition();
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.lang = "en-US";
+        recognition.onresult = (event) => {
+          for (let i = event.resultIndex; i < event.results.length; ++i) {
+            let transcript = event.results[i][0].transcript;
+            subText.style.display = "inline-block";
+            subText.innerText = transcript;
+            if (event.results[i].isFinal)
+              socket.emit("process_audio", {
+                text: transcript,
+                speaker: currentVisibleFace,
+              });
+          }
+        };
+      }
+
+      function toggleMic() {
+        if (!recognition) return;
+        if (isListening) {
+          recognition.stop();
+          micBtn.classList.remove("active");
+          subText.style.display = "none";
+        } else {
+          recognition.start();
+          micBtn.classList.add("active");
+        }
+        isListening = !isListening;
+      }
+    </script>
+  </body>
+</html>
