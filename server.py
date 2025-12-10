@@ -24,10 +24,10 @@ import json
 load_dotenv()
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 PINECONE_API_KEY = os.getenv("PINECONE_API_KEY")
+WORKATO_WEBHOOK_URL = os.getenv("WORKATO_WEBHOOK_URL", "https://your-workato-webhook-url.com")
 
 # --- CONFIGURATION ---
 FACES_DIR = "faces"
-WORKATO_WEBHOOK_URL = "https://webhooks.workato.com/webhooks/rest/2ac075be-ce36-4e04-9625-cd94c938655a/send-notification"
 ACTION_BUFFER_SIZE = 15
 GPT_CHECK_INTERVAL = 3.0
 
